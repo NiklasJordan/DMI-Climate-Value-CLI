@@ -51,6 +51,39 @@ SESSION.headers.update({"User-Agent": "dmi-top-values/1.0"})
 # Hours per period, used only to report a rough record completeness figure.
 PERIOD_HOURS = {"hour": 1, "day": 24, "month": 730.5, "year": 8766}
 
+# Common parameters, with the resolutions available on the 10/20 km grid.
+# Not exhaustive - the full table is at
+# https://www.dmi.dk/friedata/dokumentation/climate-data/parameters-for-10x10km-20x20km-municipality-and-country
+PARAMETERS = {
+    "acc_precip": ("mm", "Accumulated precipitation", ["hour", "day", "month", "year"]),
+    "max_precip_30m": ("mm", "Max 30-min intensity in 24h (skybrud metric)", ["day", "month", "year"]),
+    "no_days_acc_precip_01": ("days", "Days with >= 0.1 mm", ["day", "month", "year"]),
+    "no_days_acc_precip_1": ("days", "Days with >= 1 mm", ["day", "month", "year"]),
+    "no_days_acc_precip_10": ("days", "Days with >= 10 mm", ["day", "month", "year"]),
+    "mean_temp": ("degC", "Mean temperature", ["hour", "day", "month", "year"]),
+    "max_temp_w_date": ("degC", "Maximum temperature", ["hour", "day", "month", "year"]),
+    "min_temp": ("degC", "Minimum temperature", ["hour", "day", "month", "year"]),
+    "no_summer_days": ("days", "Days with max temp > 25 degC", ["day", "month", "year"]),
+    "no_ice_days": ("days", "Days with max temp < 0 degC", ["day", "month", "year"]),
+    "no_tropical_nights": ("days", "Nights with min temp > 20 degC", ["day", "month", "year"]),
+    "mean_wind_speed": ("m/s", "Mean wind speed", ["hour", "day", "month", "year"]),
+    "max_wind_speed_10min": ("m/s", "Max wind speed, 10-min mean", ["hour", "day", "month", "year"]),
+    "max_wind_speed_3sec": ("m/s", "Max gust, 3-second mean", ["hour", "day", "month", "year"]),
+    "mean_wind_dir": ("deg", "Mean wind direction", ["hour", "day", "month", "year"]),
+    "mean_pressure": ("hPa", "Mean pressure", ["hour", "day", "month", "year"]),
+    "mean_relative_hum": ("%", "Mean relative humidity", ["hour", "day", "month", "year"]),
+    "mean_cloud_cover": ("%", "Mean cloud cover", ["hour", "day", "month", "year"]),
+    "mean_radiation": ("W/m2 or MJ/m2", "Mean radiation", ["hour", "day", "month", "year"]),
+    "bright_sunshine": ("min or h", "Bright sunshine", ["hour", "day", "month", "year"]),
+    "snow_depth": ("cm", "Snow depth", ["day", "month", "year"]),
+    "drought_index": ("", "Drought index", ["day", "month", "year"]),
+    "pot_evaporation_makkink": ("", "Potential evaporation (Makkink)", ["day", "month", "year"]),
+    "acc_heating_degree_days_17": ("days", "Accumulated heating degree days", ["day", "month", "year"]),
+    "temp_soil_10": ("degC", "Soil temperature at 10 cm", ["hour", "day", "month", "year"]),
+    "temp_soil_30": ("degC", "Soil temperature at 30 cm", ["hour", "day", "month", "year"]),
+    "temp_grass": ("degC", "Air temperature at grass height", ["hour", "day", "month", "year"]),
+}
+
 
 def get(path, **params):
     r = SESSION.get(f"{BASE}/{path}", params=params, timeout=60)
@@ -91,6 +124,8 @@ def nearby_stations(lat, lon, box=0.6, parameter=None):
                 "from": p.get("operationFrom"),
                 "to": p.get("operationTo"),
                 "parameters": sorted(params),
+                "lat": slat,
+                "lon": slon,
                 "km": haversine(lat, lon, slat, slon),
             }
         )
@@ -350,11 +385,11 @@ def scan_area(collection, parameter, resolution, bbox, start, end,
     return hits, geom_of, scanned
 
 
-def report_scan(hits, geom_of, collection, bbox, parameter, threshold, order, top, out):
+def build_scan_table(hits, geom_of, collection, bbox, order="max"):
+    """Turn raw scan hits into a sorted DataFrame. Shared by the CLI and the GUI."""
     if not hits:
-        print(f"\nNothing {'below' if order == 'min' else 'above'} {threshold}.")
-        return
-
+        return pd.DataFrame(columns=["id", "name", "type", "lat", "lon",
+                                     "value", "when", "exceedances", "qcStatus"])
     names = station_index(bbox) if collection == "stationValue" else {}
     rows = []
     for pid, h in hits.items():
@@ -374,8 +409,15 @@ def report_scan(hits, geom_of, collection, bbox, parameter, threshold, order, to
             "exceedances": h["count"],
             "qcStatus": h["qcStatus"],
         })
+    return pd.DataFrame(rows).sort_values("value", ascending=(order == "min"))
 
-    df = pd.DataFrame(rows).sort_values("value", ascending=(order == "min"))
+
+def report_scan(hits, geom_of, collection, bbox, parameter, threshold, order, top, out):
+    if not hits:
+        print(f"\nNothing {'below' if order == 'min' else 'above'} {threshold}.")
+        return
+
+    df = build_scan_table(hits, geom_of, collection, bbox, order)
     word = "below" if order == "min" else "above"
     print(f"\n{len(df)} places with {parameter} {word} {threshold} "
           f"({df['exceedances'].sum():,} occurrences total)\n")
